@@ -1,0 +1,67 @@
+# Operit Debug CI（手动触发，单 workflow，反封号纪律内置）
+# 纪律：仅 workflow_dispatch 手动触发；无 cron/无 push 自动触发；单仓库仅此一个 workflow。
+name: Operit Debug Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: '构建分支（默认 master）'
+        required: false
+        default: 'master'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.branch }}
+          fetch-depth: 1   # 浅克隆，减少 API 调用与流量
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Build assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Locate APK
+        id: apk
+        run: |
+          APK=$(find app/build/outputs -name "*.apk" | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "::error::未找到 APK 产物"
+            exit 1
+          fi
+          echo "apk_path=$APK" >> $GITHUB_OUTPUT
+          ls -l "$APK"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: operit-debug-apk
+          path: app/build/outputs/**/*.apk
+          if-no-files-found: error
+          retention-days: 7   # 产物短保留，减小仓库/存储占用
+
+# 使用与产出纪律（写入仓库 README 或私有 note）：
+# 1. 每日触发 ≤2 次，单仓库单 workflow，只手动触发。
+# 2. 产物一律通过 artifact 界面下载，不用 API 批量拉取。
+# 3. 触发后日志只读一次，排障必要信息尽量一次拿全。
+# 4. 严禁轮询 Actions 状态、严禁多并发矩阵、严禁定时 cron。
