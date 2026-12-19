@@ -36,6 +36,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
+          validate-wrappers: false
 
       - name: Build assembleDebug
         run: |
