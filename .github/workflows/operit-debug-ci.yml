@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: '构建分支（默认 master）'
+        description: '构建分支（默认 main）'
         required: false
-        default: 'master'
+        default: 'main'
 
 jobs:
   build:
