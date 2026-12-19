@@ -737,6 +737,7 @@ class AIForegroundService : Service() {
     private var audioRecordingCallback: AudioManager.AudioRecordingCallback? = null
     private var externalHttpServer: ExternalChatHttpServer? = null
     private var externalHttpCurrentPort: Int? = null
+    private var externalHttpCurrentListenAddress: String? = null
 
     private var lastWakeTriggerAtMs: Long = 0L
 
@@ -784,7 +785,8 @@ class AIForegroundService : Service() {
             return
         }
 
-        if (externalHttpServer != null && externalHttpCurrentPort == config.port) {
+        if (externalHttpServer != null && externalHttpCurrentPort == config.port &&
+            externalHttpCurrentListenAddress == config.listenAddress) {
             updateExternalHttpState(
                 ExternalChatHttpState(
                     isRunning = true,
@@ -798,10 +800,16 @@ class AIForegroundService : Service() {
         stopExternalHttpServer()
 
         try {
-            val newServer = ExternalChatHttpServer(applicationContext, externalHttpPreferences, serviceScope)
+            val newServer = ExternalChatHttpServer(
+                applicationContext,
+                externalHttpPreferences,
+                serviceScope,
+                listenAddress = config.listenAddress
+            )
             newServer.startServer()
             externalHttpServer = newServer
             externalHttpCurrentPort = config.port
+            externalHttpCurrentListenAddress = config.listenAddress
             updateExternalHttpState(
                 ExternalChatHttpState(
                     isRunning = true,
@@ -829,6 +837,7 @@ class AIForegroundService : Service() {
         val stoppedPort = portOverride ?: externalHttpCurrentPort ?: externalHttpStateFlow.value.port
         externalHttpServer = null
         externalHttpCurrentPort = null
+        externalHttpCurrentListenAddress = null
         updateExternalHttpState(
             ExternalChatHttpState(
                 isRunning = false,
@@ -1222,6 +1231,7 @@ class AIForegroundService : Service() {
         }
         externalHttpServer = null
         externalHttpCurrentPort = null
+        externalHttpCurrentListenAddress = null
         updateExternalHttpState(
             ExternalChatHttpState(
                 isRunning = false,

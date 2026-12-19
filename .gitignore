@@ -59,3 +59,5 @@ operit-pc-agent.zip
 # generated toolpkg bundles
 *.toolpkg
 .venv
+# 本地构建产物
+logs/

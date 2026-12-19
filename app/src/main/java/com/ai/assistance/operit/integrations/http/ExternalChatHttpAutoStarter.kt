@@ -36,6 +36,10 @@ object ExternalChatHttpAutoStarter {
                     AppLogger.w(TAG, "Skip auto start because configured port is invalid: ${config.port}, reason=$reason")
                     return@launch
                 }
+                if (!ExternalHttpApiPreferences.isValidListenAddress(config.listenAddress)) {
+                    AppLogger.w(TAG, "Skip auto start because configured listen address is invalid: ${config.listenAddress}, reason=$reason")
+                    return@launch
+                }
 
                 val currentState = AIForegroundService.externalHttpState.value
                 if (currentState.isRunning && currentState.port == config.port) {
