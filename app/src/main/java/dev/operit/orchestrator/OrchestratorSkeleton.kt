@@ -16,10 +16,14 @@ class GraphState(private val backing: JsonObject) {
     val raw: JsonObject get() = backing
     // 路径约定 "state.a.b"：drop(2) 跳过前缀 state. 与根占位 $（fix #5）
     private val keysOf: (String) -> List<String> = { p -> p.split(".").drop(2) }
-    fun get(path: String): JsonElement = keysOf(path).fold(backing) { acc, k -> acc[k] ?: JsonNull }
+    fun get(path: String): JsonElement {
+        var acc: JsonElement = backing
+        for (k in keysOf(path)) acc = (acc as? JsonObject)?.get(k) ?: JsonNull
+        return acc
+    }
     fun set(path: String, value: JsonElement): GraphState {
         val keys = keysOf(path).toMutableList()
-        val out = buildJson { deepSet(backing, keys, value) }
+        val out = buildJsonObject { deepSet(backing, keys, value) }
         return GraphState(out)
     }
     private fun JsonObjectBuilder.deepSet(obj: JsonObject, keys: MutableList<String>, value: JsonElement) {
@@ -94,10 +98,9 @@ class Orchestrator(
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
 ) {
     suspend fun run(fromState: GraphState? = null, fromNode: String? = null): GraphState {
-        var state = fromState
-            ?: cp.load(graph.graphId)?.let { (n, s) -> fromNode ?: n to s }.second.takeIf { fromNode == null }
-            ?: GraphState(graph.initialState)
-        var current: String = fromNode ?: graph.entry
+        val fromCp = cp.load(graph.graphId)
+        var state = fromState ?: fromCp?.second ?: GraphState(graph.initialState)
+        var current: String = fromNode ?: fromCp?.first ?: graph.entry
         val visited = HashMap<String, Int>()   // loop 上限保护（G4 环防爆栈）
         while (current !in graph.terminals) {
             val node = nodes[current] ?: throw GraphFatalException(current, IllegalStateException("node missing"))
@@ -147,9 +150,8 @@ class GraphDef(
 }
 
 // ---------- 恢复入口：watchdog 拉起后从 (node,state) 断点续跑（G8，衔接 08_proot_guard） ----------
-suspend fun Orchestrator.resumeAfterKill(cp: CheckpointManager): GraphState {
-    val (node, state) = cp.load(graphId)
-        ?: return run(GraphState(graphInitialState()))          // 无快照 → 从头执行
+suspend fun Orchestrator.resumeAfterKill(graph: GraphDef, cp: CheckpointManager): GraphState {
+    val (node, state) = cp.load(graph.graphId)
+        ?: return run(GraphState(graph.initialState))          // 无快照 → 从头执行
     return run(state, node)
 }
-private fun Orchestrator.graphInitialState(): JsonObject = JsonObject(emptyMap()) // 实际由宿主注入 GraphDef.initialState
