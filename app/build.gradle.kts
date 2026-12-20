@@ -136,6 +136,8 @@ android {
         
         jniLibs {
             useLegacyPackaging = true
+            // 跳过 llvm-strip 剥离（CI 曾报 llvm-strip 错误），避免剥离失败影响产物
+            doNotStrip += "**/*.so"
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

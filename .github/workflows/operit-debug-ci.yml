@@ -38,10 +38,31 @@ jobs:
           cache-read-only: false
           validate-wrappers: false
 
-      - name: Build assembleDebug
+      - name: Free disk space (runner 仅约14GB 可用)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/lib/node_modules 2>/dev/null || true
+          sudo rm -rf /usr/local/lib/android/sdk/emulator \
+            /usr/local/lib/android/sdk/system-images 2>/dev/null || true
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          df -h /
+
+      - name: Ensure debug keystore (debug 签名兜底)
+        run: |
+          if [ ! -f ~/.android/debug.keystore ]; then
+            mkdir -p ~/.android
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US" >/dev/null
+          fi
+
+      - name: Build assembleDebug（含依赖拉取失败自动重试）
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew assembleDebug --no-daemon --stacktrace || \
+          { echo "::warning::首次构建失败，判定为网络/依赖瞬时问题，重试一次"; \
+            ./gradlew assembleDebug --no-daemon --stacktrace; }
 
       - name: Locate APK
         id: apk
