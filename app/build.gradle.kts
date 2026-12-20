@@ -196,6 +196,9 @@ dependencies {
     implementation("com.google.android.filament:gltfio-android:1.69.2")
     implementation("com.google.android.filament:filament-utils-android:1.69.2")
     implementation(libs.androidx.ui.graphics.android)
+    // FFmpegKit was removed from Maven Central by arthenica (April 2025).
+    // Use the actively maintained drop-in replacement fork (same com.arthenica.ffmpegkit API).
+    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.7")
     // Vendored binary dependencies live in app/libs, including ffmpeg-kit and its Java-side deps.
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
     implementation(libs.androidx.runtime.android)
