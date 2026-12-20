@@ -24,7 +24,7 @@ import kotlinx.serialization.json.jsonPrimitive
  *
  * 支持的方法：
  *  - initialize            → 返回 serverInfo / capabilities
- *  - notifications/*       → 静默接受
+ *  - notifications 事件    → 静默接受
  *  - tools/list            → 返回白名单内工具及其 JSON Schema
  *  - tools/call            → 执行设备端工具并返回 { content: [...] }
  *
