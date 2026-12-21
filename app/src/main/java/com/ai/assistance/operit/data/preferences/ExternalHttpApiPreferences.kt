@@ -22,7 +22,7 @@ data class ExternalHttpApiConfig(
     val enabled: Boolean,
     val port: Int,
     val bearerToken: String,
-    val listenAddress: String = DEFAULT_LISTEN_ADDRESS,
+    val listenAddress: String = ExternalHttpApiPreferences.DEFAULT_LISTEN_ADDRESS,
     val tlsEnabled: Boolean = false,
     val tlsKeystorePath: String = "",
     val tlsKeystorePassword: String = ""

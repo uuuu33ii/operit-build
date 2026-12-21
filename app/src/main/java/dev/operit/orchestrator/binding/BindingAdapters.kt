@@ -8,8 +8,12 @@ package dev.operit.orchestrator.binding
 
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URI
-import java.net.http.*
+import java.util.concurrent.TimeUnit
 
 // ---------- 公共：节点 binding 描述（从 DSL Node 提取，字段名与 v0 契约一致） ----------
 data class NodeBinding(
@@ -77,7 +81,7 @@ interface BindingAdapter {
 // ---------- ① MCP 适配器：JSON-RPC 2.0 over HTTP（tools/call），streaming 走 SSE chunks ----------
 class McpBindingAdapter(private val auth: AuthRefResolver) : BindingAdapter {
     override val protocol = "mcp"
-    private val http = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build()
+    private val http = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).build()
 
     override suspend fun execute(binding: NodeBinding, state: JsonObject, emit: (JsonElement) -> Unit): JsonElement {
         val toolName = binding.params["toolName"]?.jsonPrimitive?.content
@@ -95,27 +99,31 @@ class McpBindingAdapter(private val auth: AuthRefResolver) : BindingAdapter {
                 put("arguments", args)
             })
         }
-        val httpReq = HttpRequest.newBuilder(serverUri)
-            .timeout(java.time.Duration.ofSeconds(30))
-            .POST(HttpRequest.BodyPublishers.ofString(req.toString()))
-            .apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-        val resp = withContext(Dispatchers.IO) { http.send(httpReq, HttpResponse.BodyHandlers.ofString()) }
-        check(resp.statusCode() in 200..299) { "MCP http ${resp.statusCode()}" }
+        val httpReq = Request.Builder()
+            .url(serverUri.toString())
+            .post(req.toString().toRequestBody("application/json".toMediaType()))
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        val resp = withContext(Dispatchers.IO) { http.newCall(httpReq).execute() }
+        resp.use { r ->
+            check(r.code in 200..299) { "MCP http ${r.code}" }
 
-        // SSE 响应 → 逐 chunk emit（output.mode=stream 增量绑定）；普通 JSON → 单 chunk
-        val ct = resp.headers().firstValue("content-type").orElse("")
-        if (ct.contains("text/event-stream")) {
-            resp.body().split("\n\n").forEach { block ->
-                Regex("data: (.+)").find(block)?.groupValues?.get(1)?.trim()?.let { line ->
-                    runCatching { Json.parseToJsonElement(line) }.getOrNull()?.let { chunk ->
-                        val payload = chunk.jsonObject["params"]?.jsonObject?.get("partial")
-                            ?: chunk.jsonObject["result"] ?: chunk
-                        emit(payload)
+            // SSE 响应 → 逐 chunk emit（output.mode=stream 增量绑定）；普通 JSON → 单 chunk
+            val bodyStr = r.body!!.string()
+            val ct = r.header("content-type") ?: ""
+            if (ct.contains("text/event-stream")) {
+                bodyStr.split("\n\n").forEach { block ->
+                    Regex("data: (.+)").find(block)?.groupValues?.get(1)?.trim()?.let { line ->
+                        runCatching { Json.parseToJsonElement(line) }.getOrNull()?.let { chunk ->
+                            val payload = chunk.jsonObject["params"]?.jsonObject?.get("partial")
+                                ?: chunk.jsonObject["result"] ?: chunk
+                            emit(payload)
+                        }
                     }
                 }
+            } else {
+                emit(bodyStr.let { runCatching { Json.parseToJsonElement(it) }.getOrDefault(JsonPrimitive(it)) })
             }
-        } else {
-            emit(resp.body().let { runCatching { Json.parseToJsonElement(it) }.getOrDefault(JsonPrimitive(it)) })
         }
         return JsonNull   // 结果经 OutputBinder 绑定，此处返回占位
     }
@@ -124,7 +132,7 @@ class McpBindingAdapter(private val auth: AuthRefResolver) : BindingAdapter {
 // ---------- ② A2A 适配器：agentUrl + skillId，message/send（流式经 SSE） ----------
 class A2aBindingAdapter(private val auth: AuthRefResolver) : BindingAdapter {
     override val protocol = "a2a"
-    private val http = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build()
+    private val http = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).build()
 
     override suspend fun execute(binding: NodeBinding, state: JsonObject, emit: (JsonElement) -> Unit): JsonElement {
         val skillId = binding.params["skillId"]?.jsonPrimitive?.content
@@ -144,22 +152,26 @@ class A2aBindingAdapter(private val auth: AuthRefResolver) : BindingAdapter {
                 })
             })
         }
-        val httpReq = HttpRequest.newBuilder(agentUrl)
-            .timeout(java.time.Duration.ofSeconds(60))
-            .POST(HttpRequest.BodyPublishers.ofString(req.toString()))
-            .apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-        val resp = withContext(Dispatchers.IO) { http.send(httpReq, HttpResponse.BodyHandlers.ofString()) }
-        check(resp.statusCode() in 200..299) { "A2A http ${resp.statusCode()}" }
-        // 与 MCP 同构：SSE 流式逐块 emit，否则整体 emit
-        val ct = resp.headers().firstValue("content-type").orElse("")
-        if (ct.contains("text/event-stream")) {
-            resp.body().split("\n\n").forEach { block ->
-                Regex("data: (.+)").find(block)?.groupValues?.get(1)?.trim()?.let { line ->
-                    runCatching { Json.parseToJsonElement(line) }.getOrNull()?.let(emit)
+        val httpReq = Request.Builder()
+            .url(agentUrl.toString())
+            .post(req.toString().toRequestBody("application/json".toMediaType()))
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        val resp = withContext(Dispatchers.IO) { http.newCall(httpReq).execute() }
+        resp.use { r ->
+            check(r.code in 200..299) { "A2A http ${r.code}" }
+            // 与 MCP 同构：SSE 流式逐块 emit，否则整体 emit
+            val bodyStr = r.body!!.string()
+            val ct = r.header("content-type") ?: ""
+            if (ct.contains("text/event-stream")) {
+                bodyStr.split("\n\n").forEach { block ->
+                    Regex("data: (.+)").find(block)?.groupValues?.get(1)?.trim()?.let { line ->
+                        runCatching { Json.parseToJsonElement(line) }.getOrNull()?.let(emit)
+                    }
                 }
+            } else {
+                emit(bodyStr.let { runCatching { Json.parseToJsonElement(it) }.getOrDefault(JsonPrimitive(it)) })
             }
-        } else {
-            emit(resp.body().let { runCatching { Json.parseToJsonElement(it) }.getOrDefault(JsonPrimitive(it)) })
         }
         return JsonNull
     }

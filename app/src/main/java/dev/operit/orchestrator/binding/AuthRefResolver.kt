@@ -8,12 +8,13 @@
 package dev.operit.orchestrator.binding
 
 import kotlinx.serialization.json.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 class SecretResolutionException(ref: String, cause: Throwable? = null) :
     IllegalStateException("authRef resolution failed: $ref", cause)
@@ -26,8 +27,8 @@ class AuthRefResolver(
     private class Cached(val secret: String, val expiresAt: Long)
 
     private val cache = ConcurrentHashMap<String, Cached>()
-    private val http: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(5)).build()
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS).build()
 
     /** 解析 "vault://xxx" → 明文凭据（仅返回给适配器，禁止落日志） */
     fun resolve(authRef: String?): String? {
@@ -59,19 +60,20 @@ class AuthRefResolver(
     private fun fetchFromVault(key: String, authRef: String): String {
         val t = token ?: throw SecretResolutionException(authRef, IllegalStateException("PANGEA_TOKEN missing"))
         val body = buildJsonObject { put("filter", buildJsonObject { put("name", key) }) }.toString()
-        val req = HttpRequest.newBuilder()
-            .uri(URI.create("$endpoint/v1/vault/get"))
+        val req = Request.Builder()
+            .url("$endpoint/v1/vault/get")
             .header("Authorization", "Bearer $t")
-            .header("Content-Type", "application/json")
-            .timeout(Duration.ofSeconds(10))
-            .POST(HttpRequest.BodyPublishers.ofString(body)).build()
-        val resp = runCatching { http.send(req, HttpResponse.BodyHandlers.ofString()) }
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        val resp = runCatching { http.newCall(req).execute() }
             .getOrElse { throw SecretResolutionException(authRef, it) }
-        if (resp.statusCode() != 200) throw SecretResolutionException(authRef, IllegalStateException("vault http ${resp.statusCode()}"))
-        return runCatching {
-            Json.parseToJsonElement(resp.body()).jsonObject["result"]!!
-                .jsonObject["data"]!!.jsonObject.toMap().values
-                .firstNotNullOf { v -> v.jsonObject["secret"]?.jsonPrimitive?.content }
-        }.getOrElse { throw SecretResolutionException(authRef, it) }
+        resp.use { r ->
+            if (r.code != 200) throw SecretResolutionException(authRef, IllegalStateException("vault http ${r.code}"))
+            return runCatching {
+                Json.parseToJsonElement(r.body!!.string()).jsonObject["result"]!!
+                    .jsonObject["data"]!!.jsonObject.toMap().values
+                    .firstNotNullOf { v -> v.jsonObject["secret"]?.jsonPrimitive?.content }
+            }.getOrElse { throw SecretResolutionException(authRef, it) }
+        }
     }
 }

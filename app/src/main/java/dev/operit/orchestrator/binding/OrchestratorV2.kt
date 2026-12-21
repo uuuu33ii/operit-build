@@ -19,7 +19,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.IOException
-import java.net.http.HttpTimeoutException
+import java.net.SocketTimeoutException
 
 class BindingNode(
     override val id: String,
@@ -36,7 +36,7 @@ class BindingNode(
     }
     override fun isRetryable(err: Throwable): Boolean = when (err) {
         is SecretResolutionException -> false            // 密钥解析失败不可重试
-        is HttpTimeoutException, is IOException -> true  // timeout/io → onRetryable 白名单
+        is SocketTimeoutException, is IOException -> true  // timeout/io → onRetryable 白名单
         else -> err.message?.contains("http 5") == true  // rpc 5xx
     }
     override suspend fun compensate(input: GraphState): Boolean = true   // v0：binding 节点无副作用补偿声明则空实现
